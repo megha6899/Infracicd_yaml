@@ -1,0 +1,142 @@
+# trigger:
+#   branches:
+#     include:
+#       - main
+
+# pool: Default
+
+# stages:
+
+# # 1) Terraform Installer
+#   - stage: terraformInstaller 
+#     displayName: terraform installer
+#     jobs:
+#       - job: terraformInstaller
+#         steps:
+#           - task: TerraformInstaller@1
+#             inputs:
+#               terraformVersion: 'latest'
+
+
+# # 2) Security Check
+#   - stage: tfsec
+#     displayName: security check
+#     dependsOn: terraformInstaller
+#     jobs:
+#       - job: tfsec
+#         steps:
+#           - task: tfsec@1
+#             inputs:
+#               version: 'v1.26.0'
+#               debug: true
+#               dir: '$(System.DefaultWorkingDirectory)/environment/dev'
+
+
+# # 3) Terraform Init
+#   - stage: terraformInit
+#     displayName: terraform init
+#     dependsOn: tfsec
+#     jobs:
+#       - job: terraformInit
+#         steps:
+#           - task: TerraformTask@5
+#             inputs:
+#               provider: 'azurerm'
+#               command: 'init'
+#               workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+#               backendServiceArm: 'ado'
+#               backendAzureRmResourceGroupName: 'staterg'
+#               backendAzureRmStorageAccountName: 'statestg11'
+#               backendAzureRmContainerName: 'stgblob'
+#               backendAzureRmKey: 'dev.terraform.tfstate'
+
+
+# # 4) Terraform Validate
+#   - stage: terraformValidate
+#     displayName: terraform validate
+#     dependsOn: terraformInit
+#     jobs:
+#       - job: terraformValidate
+#         steps:
+#           - task: TerraformTask@5
+#             inputs:
+#               provider: 'azurerm'
+#               command: 'init'
+#               workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+#               backendServiceArm: 'ado'
+#               backendAzureRmResourceGroupName: 'staterg'
+#               backendAzureRmStorageAccountName: 'statestg11'
+#               backendAzureRmContainerName: 'stgblob'
+#               backendAzureRmKey: 'dev.terraform.tfstate'
+#           - task: TerraformTask@5
+#             inputs:
+#               provider: 'azurerm'
+#               command: 'validate'
+#               workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+
+
+# # 5) Terraform Plan  (RUN ALWAYS in MAIN)
+#   - stage: terraformPlan
+#     displayName: terraform plan
+#     dependsOn: terraformValidate
+#     jobs:
+#       - job: terraformPlan
+#         steps:
+#           - task: TerraformTask@5
+#             inputs:
+#               provider: 'azurerm'
+#               command: 'init'
+#               workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+#               backendServiceArm: 'ado'
+#               backendAzureRmResourceGroupName: 'staterg'
+#               backendAzureRmStorageAccountName: 'statestg11'
+#               backendAzureRmContainerName: 'stgblob'
+#               backendAzureRmKey: 'dev.terraform.tfstate'
+#           - task: TerraformTask@5
+#             inputs:
+#               provider: 'azurerm'
+#               command: 'plan'
+#               workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+#               environmentServiceNameAzureRM: 'ado'
+
+
+# # 6) Manual Approval (ONLY MAIN)
+#   - stage: manualValidation
+#     displayName: Manual Validation
+#     dependsOn: terraformPlan
+#     pool: server
+#     condition: eq(variables['Build.SourceBranch'], 'refs/heads/main')
+#     jobs:
+#       - job:
+#         steps:
+#           - task: ManualValidation@1
+#             inputs:
+#               notifyUsers: 'megha.sharma6899@gmail.com'
+#               approvers: 'megha.sharma6899@gmail.com'
+#               instructions: 'review plan and approve'
+
+
+# # 7) Terraform Apply (ONLY MAIN)
+#   - stage: terraformApply
+#     displayName: terraform apply
+#     dependsOn: manualValidation
+#     condition: eq(variables['Build.SourceBranch'], 'refs/heads/main')
+#     jobs:
+#       - job:
+#         steps:
+#           - task: TerraformTask@5
+#             inputs:
+#               provider: 'azurerm'
+#               command: 'init'
+#               workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+#               backendServiceArm: 'ado'
+#               backendAzureRmResourceGroupName: 'staterg'
+#               backendAzureRmStorageAccountName: 'statestg11'
+#               backendAzureRmContainerName: 'stgblob'
+#               backendAzureRmKey: 'dev.terraform.tfstate'
+#           - task: TerraformTask@5
+#             inputs:
+#               provider: 'azurerm'
+#               command: 'apply'
+#               workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+#               environmentServiceNameAzureRM: 'ado'

@@ -1,0 +1,209 @@
+trigger:
+- none
+
+pool:
+  name: Default   # Windows Self-Hosted Agent
+
+variables:
+- group: infracost-secrets   # INFRACOST_API_KEY here
+
+stages:
+
+# =================================================
+# STAGE 1: Terraform Installer
+# =================================================
+- stage: TerraformInstaller
+  displayName: Terraform Installer
+  jobs:
+  - job: TerraformInstaller
+    steps:
+    - checkout: self
+
+    - task: TerraformInstaller@1
+      displayName: Install Terraform
+      inputs:
+        terraformVersion: 'latest'
+
+# =================================================
+# STAGE 2: Security Scan (tfsec)
+# =================================================
+- stage: Tfsec
+  displayName: Terraform Security Scan
+  dependsOn: TerraformInstaller
+  jobs:
+  - job: TfsecScan
+    steps:
+    - task: tfsec@1
+      displayName: Run tfsec
+      inputs:
+        version: 'v1.26.0'
+        debug: true
+        dir: '$(System.DefaultWorkingDirectory)/environment/dev'
+
+# =================================================
+# STAGE 3: Terraform Init
+# =================================================
+- stage: TerraformInit
+  displayName: Terraform Init
+  dependsOn: Tfsec
+  jobs:
+  - job: TerraformInit
+    steps:
+    - task: TerraformTask@5
+      displayName: Terraform Init
+      inputs:
+        provider: 'azurerm'
+        command: 'init'
+        workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+        backendServiceArm: 'infrasc'
+        backendAzureRmResourceGroupName: 'todorg'
+        backendAzureRmStorageAccountName: 'todomystorage'
+        backendAzureRmContainerName: 'todomystorage'
+        backendAzureRmKey: 'dev.terraform.tfstate'
+
+# =================================================
+# STAGE 4: Terraform Validate
+# =================================================
+- stage: TerraformValidate
+  displayName: Terraform Validate
+  dependsOn: TerraformInit
+  jobs:
+  - job: TerraformValidate
+    steps:
+    - task: TerraformTask@5
+      displayName: Terraform Init
+      inputs:
+        provider: 'azurerm'
+        command: 'init'
+        workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+        backendServiceArm: 'infrasc'
+        backendAzureRmResourceGroupName: 'todorg'
+        backendAzureRmStorageAccountName: 'todomystorage'
+        backendAzureRmContainerName: 'todomystorage'
+        backendAzureRmKey: 'dev.terraform.tfstate'
+    - task: TerraformTask@5
+      displayName: Terraform Validate
+      inputs:
+        provider: 'azurerm'
+        command: 'validate'
+        workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+
+# =================================================
+# STAGE 5: Terraform Plan
+# =================================================
+- stage: TerraformPlan
+  displayName: Terraform Plan
+  dependsOn: TerraformValidate
+  jobs:
+  - job: TerraformPlan
+    steps:
+    - task: TerraformTask@5
+      displayName: Terraform Init
+      inputs:
+        provider: 'azurerm'
+        command: 'init'
+        workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+        backendServiceArm: 'infrasc'
+        backendAzureRmResourceGroupName: 'todorg'
+        backendAzureRmStorageAccountName: 'todomystorage'
+        backendAzureRmContainerName: 'todomystorage'
+        backendAzureRmKey: 'dev.terraform.tfstate'
+    - task: TerraformTask@5
+      displayName: Terraform Plan
+      inputs:
+        provider: 'azurerm'
+        command: 'plan'
+        workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+        environmentServiceNameAzureRM: 'infrasc'
+
+# =================================================
+# STAGE 6: Infracost (Cost Estimation)
+# =================================================
+- stage: Infracost
+  displayName: Infracost Cost Estimation
+  dependsOn: TerraformPlan
+  jobs:
+  - job: InfracostJob
+    steps:
+    - task: PowerShell@2
+      displayName: Install Infracost
+      inputs:
+        targetType: inline
+        script: |
+          Write-Host "Downloading Infracost v0.10.43..."
+          $version = "0.10.43"
+
+          Invoke-WebRequest `
+            -Uri "https://github.com/infracost/infracost/releases/download/v$version/infracost-windows-amd64.tar.gz" `
+            -OutFile infracost.tar.gz
+
+          tar -xzf infracost.tar.gz
+          Move-Item infracost.exe $env:AGENT_TEMPDIRECTORY\infracost.exe -Force
+
+          echo "##vso[task.setvariable variable=INFRACOST_PATH]$env:AGENT_TEMPDIRECTORY\infracost.exe"
+
+    - task: PowerShell@2
+      displayName: Verify Infracost
+      inputs:
+        targetType: inline
+        script: |
+          & "$(INFRACOST_PATH)" --version
+
+    - task: PowerShell@2
+      displayName: Run Infracost Breakdown
+      inputs:
+        targetType: inline
+        script: |
+          & "$(INFRACOST_PATH)" breakdown `
+            --path=$(System.DefaultWorkingDirectory)/environment/dev `
+            --format=json `
+            --out-file=$(Build.ArtifactStagingDirectory)/infracost.json
+      env:
+        INFRACOST_API_KEY: $(INFRACOST_API_KEY)
+
+    - publish: $(Build.ArtifactStagingDirectory)/infracost.json
+      artifact: infracost-report
+
+# =================================================
+# STAGE 7: Manual Approval
+# =================================================
+- stage: ManualApproval
+  displayName: Manual Approval
+  dependsOn: Infracost
+  pool: server
+  jobs:
+  - job: Approval
+    steps:
+    - task: ManualValidation@1
+      inputs:
+        notifyUsers: 'megha.sharma6899@gmail.com'
+        approvers: 'megha.sharma6899@gmail.com'
+        instructions: 'Please review Terraform plan and Infracost report before approval'
+
+# =================================================
+# STAGE 8: Terraform Apply
+# =================================================
+- stage: TerraformApply
+  displayName: Terraform Apply
+  dependsOn: ManualApproval
+  jobs:
+  - job: TerraformApply
+    steps:
+    - task: TerraformTask@5
+      displayName: Terraform Init
+      inputs:
+        provider: 'azurerm'
+        command: 'init'
+        workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+        backendServiceArm: 'infrasc'
+        backendAzureRmResourceGroupName: 'todorg'
+        backendAzureRmStorageAccountName: 'todomystorage'
+        backendAzureRmContainerName: 'todomystorage'
+        backendAzureRmKey: 'dev.terraform.tfstate'
+    - task: TerraformTask@5
+      displayName: Terraform Apply
+      inputs:
+        provider: 'azurerm'
+        command: 'apply'
+        workingDirectory: '$(System.DefaultWorkingDirectory)/environment/dev'
+        environmentServiceNameAzureRM: 'infrasc'
